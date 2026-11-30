@@ -1,85 +1,120 @@
-import {createAccount, getSections, getAllAccounts, deleteAccount, getOneAccount, updateAccount} from "../services/accountServices.js";
+import {randomBytes} from "node:crypto";
+import {createAccount, getSections, deleteAccount, getOneAccount, updateAccount,
+    findUsername, checkingPassword, publicAccount} from "../services/accountServices.js";
 
-/*For the frontend section*/
+const sessions = new Map();
+const sessionLength = 8 * 60 * 60 * 1000;
 
-//creating the account
-export async function apiCreateAccount(req, res)  {
-    console.log("Creating account using the api...");
-    console.log(`username: ${req.body.accountUsername}, password: ${req.body.password}, repo: ${req.body.accountRepositories}, language: ${req.body.language}`);
-    const newAccount = await createAccount(req.body.accountUsername, req.body.accountPassword, req.body.accountRepositories, req.body.accountLanguages);
-    res.json(newAccount);
-    console.log(`New account created: ${newAccount}`);
+//checking the token before allowing access to account data
+export function requireAccount(req, res, next){
+    const token = (req.headers.authorization || "").replace(/^Bearer /, "");
+    const session = sessions.get(token);
+    if(!session || session.expires <= Date.now()){
+        sessions.delete(token);
+        return res.status(401).json({error: "Please log in again."});
+    }
+    const account = getOneAccount(session.accountId);
+    if(!account){
+        sessions.delete(token);
+        return res.status(401).json({error: "Please log in again."});
+    }
+    if(req.params.accountId && Number(req.params.accountId) !== account.accountId){
+        return res.status(403).json({error: "You can only access your own account."});
+    }
+    req.account = account;
+    req.sessionToken = token;
+    next();
 }
 
-//getting a single account
-export async function apiGetOneAccount(req, res)  {
-    console.log(`Getting account id ${req.params.accountId} using the api...`);
-    const account = await getOneAccount(req.params.accountId);
-    if(account){
-        res.json(account);
-        console.log(`Found account using the api: ${account}`);
+function validAccount(body, creating){
+    const username = body.accountUsername;
+    const password = body.accountPassword;
+    if(typeof username !== "string" || !/^[A-Za-z0-9]+(-[A-Za-z0-9]+)*$/.test(username) || username.length > 39){
+        return "Use a username of up to 39 letters, numbers, and single hyphens between words.";
     }
-    else{
-        res.status(404).send({error: 'No account found'});
+    if((creating || password !== undefined) && (typeof password !== "string" || password.length < 8 || password.length > 128)){
+        return "Use a password between 8 and 128 characters.";
     }
+    const repositories = body.accountRepositories;
+    if(repositories !== undefined && (!Array.isArray(repositories) || !repositories.every(repo => typeof repo === "string" && repo.trim().length > 0))){
+        return "Repositories must be an array of names.";
+    }
+    const languages = body.accountLanguages;
+    if(languages !== undefined && (!languages || typeof languages !== "object" || Array.isArray(languages) ||
+        !Object.values(languages).every(amount => typeof amount === "number" && Number.isFinite(amount) && amount >= 0 && amount <= 100))){
+        return "Languages must be an object with percentages between 0 and 100.";
+    }
+    return null;
 }
 
-//getting the account langauge
-export async function apiGetLanguages(req, res)  {
-    console.log("Getting languages using the api...");
-    const accountLanguages = await getSections(req.params.accountId, "l");
-    if(accountLanguages){
-        res.json(accountLanguages);
-        console.log(`Found account languages: ${accountLanguages}`);
+export function apiLogin(req, res){
+    const body = req.body || {};
+    if(typeof body.accountUsername !== "string" || typeof body.accountPassword !== "string" || body.accountPassword.length > 128){
+        return res.status(400).json({error: "Enter your username and password."});
     }
-    else{
-        res.status(404).send({error: 'No account found'});
+    const account = findUsername(body.accountUsername.trim());
+    if(!account || !checkingPassword(account, body.accountPassword)){
+        return res.status(401).json({error: "Username or password was not found. Please try again."});
     }
+    for(const [key, session] of sessions){
+        if(session.expires <= Date.now()) sessions.delete(key);
+    }
+    const token = randomBytes(32).toString("hex");
+    sessions.set(token, {accountId: account.accountId, expires: Date.now() + sessionLength});
+    res.json({token: token, account: publicAccount(account)});
 }
 
-//getting the account repositories
-export async function apiGetRepositories(req, res)  {
-    console.log("Getting account repositories using the api...");
-    const accountRepositories = await getSections(req.params.accountId, "r");
-    if(accountRepositories){
-        res.json(accountRepositories);
-        console.log(`Found account repositories: ${accountRepositories}`);
-    }
-    else{
-        res.status(404).send({error: 'No account found'});
-    }
+export function apiLogout(req, res){
+    sessions.delete(req.sessionToken);
+    res.sendStatus(204);
 }
 
-//updating the account
-export async function apiUpdateAccount(req, res)  {
-    console.log("Updating account using the api...");
-    const updatedAccount = await updateAccount(req.params.accountId, req.body.accountUsername, req.body.accountPassword, req.body.accountRepositories, req.body.accountLanguages);
-    if(updatedAccount){
-        res.json(updatedAccount);
-        console.log(`Found account and updated it: ${updatedAccount}`);
+export function apiCreateAccount(req, res){
+    const body = req.body || {};
+    const error = validAccount(body, true);
+    if(error) return res.status(400).json({error: error});
+    if(findUsername(body.accountUsername)){
+        return res.status(409).json({error: "That username is already taken."});
     }
-    else{
-        res.status(404).send({error: 'No account found'});
-    }
+    const account = createAccount(body.accountUsername, body.accountPassword, body.accountRepositories, body.accountLanguages);
+    res.status(201).json(publicAccount(account));
 }
 
-/*For testing the backend*/
-
-//getting all accounts
-export function apiGetAllAccounts(req, res)  {
-    console.log("Getting all accounts using the api...");
-    res.json(getAllAccounts())
+export function apiGetOneAccount(req, res){
+    res.json(publicAccount(req.account));
 }
 
-//deleting the accounts
-export async function apiDeleteAccount(req, res)  {
-    console.log("Deleting account using the api...");
-    const deletedAccount = await deleteAccount(req.params.accountId);
-    if(deletedAccount) {
-        res.json(deletedAccount);
-        console.log(`Deleted account: ${deletedAccount}`);
+export function apiGetLanguages(req, res){
+    res.json(getSections(req.account.accountId, "l"));
+}
+
+export function apiGetRepositories(req, res){
+    res.json(getSections(req.account.accountId, "r"));
+}
+
+export function apiUpdateAccount(req, res){
+    const body = req.body || {};
+    const error = validAccount(body, false);
+    if(error) return res.status(400).json({error: error});
+    const existing = findUsername(body.accountUsername);
+    if(existing && existing.accountId !== req.account.accountId){
+        return res.status(409).json({error: "That username is already taken."});
     }
-    else{
-        res.status(404).send("No account found");
+    const account = updateAccount(req.account.accountId, body.accountUsername, body.accountPassword,
+        body.accountRepositories === undefined ? req.account.accountRepositories : body.accountRepositories,
+        body.accountLanguages === undefined ? req.account.accountLanguages : body.accountLanguages);
+    res.json(publicAccount(account));
+}
+
+//the testing list only returns the signed in account
+export function apiGetAllAccounts(req, res){
+    res.json([publicAccount(req.account)]);
+}
+
+export function apiDeleteAccount(req, res){
+    deleteAccount(req.account.accountId);
+    for(const [token, session] of sessions){
+        if(session.accountId === req.account.accountId) sessions.delete(token);
     }
+    res.sendStatus(204);
 }

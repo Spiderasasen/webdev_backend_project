@@ -1,115 +1,84 @@
 import Account from "../models/Account.js";
+import {randomBytes, scryptSync, timingSafeEqual} from "node:crypto";
 
-//getting the size of the account
 const accounts = [];
+let nextAccountId = 1;
 
-/*Functions that will be used by the frontend*/
+//keeping a hash instead of the actual password
+function savingPassword(password){
+    const salt = randomBytes(16).toString("hex");
+    const hash = scryptSync(password, salt, 64).toString("hex");
+    return salt + ":" + hash;
+}
 
-//creating the accounts
-export function createAccount(username, password, repositories, languages) {
-    //getting the current amount and increasing to 1
-    const newAccountId = accounts.length + 1;
-
-    //setting the section
-    const account = new Account(
-        newAccountId,
-        username,
-        password,
-        repositories,
-        languages
-    );
-    console.log(account);
-
+export function createAccount(username, password, repositories = [], languages = {}){
+    const account = new Account(nextAccountId, username, savingPassword(password), repositories, languages);
+    nextAccountId++;
     accounts.push(account);
     return account;
 }
 
-//getting one account
-export function getOneAccount(accountId){
-    const accountFound = accounts.find(account => accountId == account.accountId);
-    if(accountFound){
-        console.log("Account found: ", accountFound);
-    }
-    else{
-        console.log("Account not found: ", accountId);
-    }
-    return accountFound;
+export function checkingPassword(account, password){
+    const saved = account.accountPassword.split(":");
+    const hash = scryptSync(password, saved[0], 64);
+    return timingSafeEqual(Buffer.from(saved[1], "hex"), hash);
 }
 
-//updating the account
-export function updateAccount(accountId, username, password, repositories, languages) {
-    const account = getOneAccount(accountId);
+//never sending the password or hash to the frontend
+export function publicAccount(account){
+    return {
+        accountId: account.accountId,
+        accountUsername: account.accountUsername,
+        accountRepositories: account.accountRepositories,
+        accountLanguages: account.accountLanguages
+    };
+}
 
-    //if no accounts where found, just return the id
+export function getOneAccount(accountId){
+    return accounts.find(account => Number(accountId) === account.accountId);
+}
+
+export function findUsername(username){
+    return accounts.find(account => account.accountUsername.toLowerCase() === username.toLowerCase());
+}
+
+export function updateAccount(accountId, username, password, repositories, languages){
+    const account = getOneAccount(accountId);
     if(!account){
         return undefined;
     }
-
-    console.log("Before Change: ", account);
-
     account.accountUsername = username;
-    account.accountPassword = password;
+    if(password){
+        account.accountPassword = savingPassword(password);
+    }
     account.accountRepositories = repositories;
     account.accountLanguages = languages;
-
-    console.log("After Change: ", account);
-
     return account;
 }
 
 export function getSections(accountId, section){
     const account = getOneAccount(accountId);
-    let results;
-
-    //just to pretty print the console log
-    const sections = ["Languages", "Repositories"];
-
-    //checking if there is an account found
-    if(account){
-        //checking if we are looking for languages or repositories
-        switch(section){
-            case "r": //getting the repositories
-                console.log(`getting ${sections[1]} from account id ${accountId}`);
-                results = account.accountRepositories;
-                break;
-            case "l": //getting the languages
-                console.log(`getting ${sections[0]} from account id ${accountId}`);
-                results = account.accountLanguages;
-                break;
-            default: //there was no section selected
-                console.log("Please declare a section in the parameter");
-                results = null;
-                break;
-        }
-        console.log(results);
-        return results;
+    if(!account){
+        return undefined;
     }
-    //no account found
-    console.log("No account found")
-    return undefined
-
+    if(section === "r"){
+        return account.accountRepositories;
+    }
+    if(section === "l"){
+        return account.accountLanguages;
+    }
+    return undefined;
 }
 
-
-/*this is mainly going to be used for testing then for the real api use*/
-
-//getting all accounts
-export function getAllAccounts() {
-    console.log("your accounts: ", accounts);
+export function getAllAccounts(){
     return accounts;
 }
 
-//delating accounts
-export function deleteAccount(id) {
-    let index = 0;
-    for(let account of accounts){
-        if(account.accountId == id) {
-            console.log("Account found: ", account);
-            accounts.splice(index, 1);
-            return id;
-        }
-        index++;
+export function deleteAccount(id){
+    const index = accounts.findIndex(account => account.accountId === Number(id));
+    if(index === -1){
+        return undefined;
     }
-    console.log("No accounts found.");
-    return undefined;
+    accounts.splice(index, 1);
+    return Number(id);
 }

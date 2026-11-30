@@ -1,56 +1,46 @@
 import express from "express";
-import bodyParser from "body-parser";
 import cors from "cors";
 import {createAccount} from "./services/accountServices.js";
-import {
-    apiCreateAccount,
-    apiDeleteAccount,
-    apiGetAllAccounts, apiGetLanguages,
-    apiGetOneAccount, apiGetRepositories, apiUpdateAccount
-} from "./controller/accountController.js";
+import {apiCreateAccount, apiDeleteAccount, apiGetAllAccounts, apiGetLanguages,
+    apiGetOneAccount, apiGetRepositories, apiUpdateAccount, apiLogin, apiLogout,
+    requireAccount} from "./controller/accountController.js";
 
-//creating the account first
-let account = createAccount("bob",
-    "bobWasHere",
-    [
-        "learning_C#",
-        "Company_dataset",
-        "backend_with_datasets"
-    ],
-    {
-        "sql": 50,
-        "python": 20,
-        "go": 15,
-        "C#": 15
-    });
+createAccount("bob", "bobWasHere", ["learning_C#", "Company_dataset", "backend_with_datasets"],
+    {sql: 50, python: 20, go: 15, "C#": 15});
 
-//establishing the connection
 const app = express();
-const port = 9004;
-app.use(bodyParser.json());
-app.use(cors());
+const port = Number(process.env.PORT || 9004);
+app.use(cors({origin: function(origin, callback){
+    const local = origin && /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin);
+    callback(null, !origin || !!local || origin === process.env.FRONTEND_ORIGIN);
+}}));
+app.use(express.json({limit: "100kb"}));
 
-//http calls
+app.post("/login", apiLogin);
+app.post("/logout", requireAccount, apiLogout);
+app.get("/session", requireAccount, apiGetOneAccount);
+app.post("/account", apiCreateAccount);
+app.get("/account/:accountId", requireAccount, apiGetOneAccount);
+app.put("/account/:accountId", requireAccount, apiUpdateAccount);
+app.get("/account/:accountId/languages", requireAccount, apiGetLanguages);
+app.get("/account/:accountId/repositories", requireAccount, apiGetRepositories);
+app.get("/accounts", requireAccount, apiGetAllAccounts);
+app.delete("/account/:accountId", requireAccount, apiDeleteAccount);
 
-/*Full Frontend*/
-app.get('/account/:accountId', apiGetOneAccount);
-app.post('/account', apiCreateAccount);
-app.put('/account/:accountId', apiUpdateAccount);
-app.get('/account/:accountId/languages', apiGetLanguages);
-app.get('/account/:accountId/repositories', apiGetRepositories);
-
-/*Testing Backend*/
-app.get('/accounts', apiGetAllAccounts);
-app.delete('/account/:accountId', apiDeleteAccount);
-
-//starting the server
-app.listen(port, startUpQuote)
-    .on('error', (error) => {
-        console.error(error);
-    })
-
-
-//function that tells the server is running
-function startUpQuote(){
-    console.log("server starting up...")
+//optional: serve the frontend from the same address as the backend
+if(process.env.FRONTEND_DIR){
+    app.use("/data", (req, res) => res.sendStatus(404));
+    app.use("/integration", (req, res) => res.sendStatus(404));
+    app.use(express.static(process.env.FRONTEND_DIR, {dotfiles: "deny"}));
 }
+app.use((req, res) => res.status(404).json({error: "That address was not found."}));
+app.use((err, req, res, next) => {
+    if(err instanceof SyntaxError){
+        return res.status(400).json({error: "The request body must be valid JSON."});
+    }
+    console.error("Request failed:", err.message);
+    res.status(err.status || 500).json({error: "The server could not complete the request."});
+});
+
+app.listen(port, () => console.log("Server starting at http://localhost:" + port))
+    .on("error", error => console.error(error.message));

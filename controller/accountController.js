@@ -1,120 +1,91 @@
-import {randomBytes} from "node:crypto";
-import {createAccount, getSections, deleteAccount, getOneAccount, updateAccount,
-    findUsername, checkingPassword, publicAccount} from "../services/accountServices.js";
+import {createAccount, getSections, getAllAccounts, deleteAccount, getOneAccount,
+    updateAccount, findUsername, savingRepository} from "../services/accountServices.js";
 
-const sessions = new Map();
-const sessionLength = 8 * 60 * 60 * 1000;
-
-//checking the token before allowing access to account data
-export function requireAccount(req, res, next){
-    const token = (req.headers.authorization || "").replace(/^Bearer /, "");
-    const session = sessions.get(token);
-    if(!session || session.expires <= Date.now()){
-        sessions.delete(token);
-        return res.status(401).json({error: "Please log in again."});
+function checkingDetails(body, creating){
+    if((creating || body.accountUsername !== undefined) &&
+        (typeof body.accountUsername !== "string" || !/^[A-Za-z0-9]+(-[A-Za-z0-9]+)*$/.test(body.accountUsername) || body.accountUsername.length > 39)){
+        return "Enter a username using letters, numbers, and single hyphens.";
     }
-    const account = getOneAccount(session.accountId);
-    if(!account){
-        sessions.delete(token);
-        return res.status(401).json({error: "Please log in again."});
+    if((creating || body.accountPassword !== undefined) &&
+        (typeof body.accountPassword !== "string" || body.accountPassword.length < 1 || body.accountPassword.length > 128)){
+        return "Enter a password of up to 128 characters.";
     }
-    if(req.params.accountId && Number(req.params.accountId) !== account.accountId){
-        return res.status(403).json({error: "You can only access your own account."});
+    //new project links are added through the repository routes
+    if(body.accountRepositories !== undefined && (!Array.isArray(body.accountRepositories) ||
+        !body.accountRepositories.every(name => typeof name === "string" && name.trim().length > 0))){
+        return "Use the repository form to add projects and their languages.";
     }
-    req.account = account;
-    req.sessionToken = token;
-    next();
-}
-
-function validAccount(body, creating){
-    const username = body.accountUsername;
-    const password = body.accountPassword;
-    if(typeof username !== "string" || !/^[A-Za-z0-9]+(-[A-Za-z0-9]+)*$/.test(username) || username.length > 39){
-        return "Use a username of up to 39 letters, numbers, and single hyphens between words.";
-    }
-    if((creating || password !== undefined) && (typeof password !== "string" || password.length < 8 || password.length > 128)){
-        return "Use a password between 8 and 128 characters.";
-    }
-    const repositories = body.accountRepositories;
-    if(repositories !== undefined && (!Array.isArray(repositories) || !repositories.every(repo => typeof repo === "string" && repo.trim().length > 0))){
-        return "Repositories must be an array of names.";
-    }
-    const languages = body.accountLanguages;
-    if(languages !== undefined && (!languages || typeof languages !== "object" || Array.isArray(languages) ||
-        !Object.values(languages).every(amount => typeof amount === "number" && Number.isFinite(amount) && amount >= 0 && amount <= 100))){
-        return "Languages must be an object with percentages between 0 and 100.";
+    if(body.accountLanguages !== undefined && (!body.accountLanguages || typeof body.accountLanguages !== "object" || Array.isArray(body.accountLanguages) ||
+        !Object.values(body.accountLanguages).every(amount => typeof amount === "number" && Number.isFinite(amount) && amount >= 0 && amount <= 100))){
+        return "Languages must contain percentages from 0 to 100.";
     }
     return null;
 }
 
-export function apiLogin(req, res){
-    const body = req.body || {};
-    if(typeof body.accountUsername !== "string" || typeof body.accountPassword !== "string" || body.accountPassword.length > 128){
-        return res.status(400).json({error: "Enter your username and password."});
-    }
-    const account = findUsername(body.accountUsername.trim());
-    if(!account || !checkingPassword(account, body.accountPassword)){
-        return res.status(401).json({error: "Username or password was not found. Please try again."});
-    }
-    for(const [key, session] of sessions){
-        if(session.expires <= Date.now()) sessions.delete(key);
-    }
-    const token = randomBytes(32).toString("hex");
-    sessions.set(token, {accountId: account.accountId, expires: Date.now() + sessionLength});
-    res.json({token: token, account: publicAccount(account)});
-}
-
-export function apiLogout(req, res){
-    sessions.delete(req.sessionToken);
-    res.sendStatus(204);
-}
-
 export function apiCreateAccount(req, res){
     const body = req.body || {};
-    const error = validAccount(body, true);
+    const error = checkingDetails(body, true);
     if(error) return res.status(400).json({error: error});
-    if(findUsername(body.accountUsername)){
-        return res.status(409).json({error: "That username is already taken."});
-    }
-    const account = createAccount(body.accountUsername, body.accountPassword, body.accountRepositories, body.accountLanguages);
-    res.status(201).json(publicAccount(account));
+    if(findUsername(body.accountUsername)) return res.status(409).json({error: "That username is already taken."});
+    res.status(201).json(createAccount(body.accountUsername, body.accountPassword, body.accountRepositories, body.accountLanguages));
 }
 
 export function apiGetOneAccount(req, res){
-    res.json(publicAccount(req.account));
+    const account = getOneAccount(req.params.accountId);
+    if(!account) return res.status(404).json({error: "No account found."});
+    res.json(account);
 }
 
 export function apiGetLanguages(req, res){
-    res.json(getSections(req.account.accountId, "l"));
+    const languages = getSections(req.params.accountId, "l");
+    if(languages === undefined) return res.status(404).json({error: "No account found."});
+    res.json(languages);
 }
 
 export function apiGetRepositories(req, res){
-    res.json(getSections(req.account.accountId, "r"));
+    const repositories = getSections(req.params.accountId, "r");
+    if(repositories === undefined) return res.status(404).json({error: "No account found."});
+    res.json(repositories);
 }
 
 export function apiUpdateAccount(req, res){
+    const account = getOneAccount(req.params.accountId);
+    if(!account) return res.status(404).json({error: "No account found."});
     const body = req.body || {};
-    const error = validAccount(body, false);
+    const error = checkingDetails(body, false);
     if(error) return res.status(400).json({error: error});
-    const existing = findUsername(body.accountUsername);
-    if(existing && existing.accountId !== req.account.accountId){
-        return res.status(409).json({error: "That username is already taken."});
-    }
-    const account = updateAccount(req.account.accountId, body.accountUsername, body.accountPassword,
-        body.accountRepositories === undefined ? req.account.accountRepositories : body.accountRepositories,
-        body.accountLanguages === undefined ? req.account.accountLanguages : body.accountLanguages);
-    res.json(publicAccount(account));
+    const existing = body.accountUsername ? findUsername(body.accountUsername) : null;
+    if(existing && existing.accountId !== account.accountId) return res.status(409).json({error: "That username is already taken."});
+    res.json(updateAccount(account.accountId, body.accountUsername, body.accountPassword, body.accountRepositories, body.accountLanguages));
 }
 
-//the testing list only returns the signed in account
 export function apiGetAllAccounts(req, res){
-    res.json([publicAccount(req.account)]);
+    res.json(getAllAccounts());
 }
 
 export function apiDeleteAccount(req, res){
-    deleteAccount(req.account.accountId);
-    for(const [token, session] of sessions){
-        if(session.accountId === req.account.accountId) sessions.delete(token);
-    }
+    if(deleteAccount(req.params.accountId) === undefined) return res.status(404).json({error: "No account found."});
     res.sendStatus(204);
+}
+
+export function apiSaveRepository(req, res){
+    const account = getOneAccount(req.params.accountId);
+    if(!account) return res.status(404).json({error: "No account found."});
+    const body = req.body || {};
+    if(typeof body.name !== "string" || !body.name.trim() || body.name.trim().length > 100){
+        return res.status(400).json({error: "Enter a repository name of up to 100 characters."});
+    }
+    if(body.description !== undefined && (typeof body.description !== "string" || body.description.length > 500)){
+        return res.status(400).json({error: "Keep the description under 500 characters."});
+    }
+    if(!Array.isArray(body.languages) || body.languages.length < 1 || body.languages.length > 20 ||
+        !body.languages.every(language => typeof language === "string" && language.trim().length > 0 && language.trim().length <= 40)){
+        return res.status(400).json({error: "Enter between 1 and 20 language names, up to 40 characters each."});
+    }
+    const duplicate = account.accountRepositories.find(repository => repository.name.toLowerCase() === body.name.trim().toLowerCase() &&
+        repository.repositoryId !== Number(req.params.repositoryId));
+    if(duplicate) return res.status(409).json({error: "A repository with that name already exists."});
+    const updated = savingRepository(account.accountId, req.params.repositoryId, body.name, body.description || "", body.languages);
+    if(!updated) return res.status(404).json({error: "No repository found."});
+    res.status(req.params.repositoryId ? 200 : 201).json(updated);
 }

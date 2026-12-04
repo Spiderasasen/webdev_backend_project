@@ -1,6 +1,11 @@
 import {createAccount, getSections, getAllAccounts, deleteAccount, getOneAccount,
     updateAccount, findUsername, savingRepository} from "../services/accountServices.js";
 
+function publicAccount(account){
+    const {accountPassword, ...safeAccount} = account;
+    return safeAccount;
+}
+
 function checkingDetails(body, creating){
     if((creating || body.accountUsername !== undefined) &&
         (typeof body.accountUsername !== "string" || !/^[A-Za-z0-9]+(-[A-Za-z0-9]+)*$/.test(body.accountUsername) || body.accountUsername.length > 39)){
@@ -27,13 +32,13 @@ export function apiCreateAccount(req, res){
     const error = checkingDetails(body, true);
     if(error) return res.status(400).json({error: error});
     if(findUsername(body.accountUsername)) return res.status(409).json({error: "That username is already taken."});
-    res.status(201).json(createAccount(body.accountUsername, body.accountPassword, body.accountRepositories, body.accountLanguages));
+    res.status(201).json(publicAccount(createAccount(body.accountUsername, body.accountPassword, body.accountRepositories, body.accountLanguages)));
 }
 
 export function apiGetOneAccount(req, res){
     const account = getOneAccount(req.params.accountId);
     if(!account) return res.status(404).json({error: "No account found."});
-    res.json(account);
+    res.json(publicAccount(account));
 }
 
 export function apiGetLanguages(req, res){
@@ -56,11 +61,11 @@ export function apiUpdateAccount(req, res){
     if(error) return res.status(400).json({error: error});
     const existing = body.accountUsername ? findUsername(body.accountUsername) : null;
     if(existing && existing.accountId !== account.accountId) return res.status(409).json({error: "That username is already taken."});
-    res.json(updateAccount(account.accountId, body.accountUsername, body.accountPassword, body.accountRepositories, body.accountLanguages));
+    res.json(publicAccount(updateAccount(account.accountId, body.accountUsername, body.accountPassword, body.accountRepositories, body.accountLanguages)));
 }
 
 export function apiGetAllAccounts(req, res){
-    res.json(getAllAccounts());
+    res.json(getAllAccounts().map(publicAccount));
 }
 
 export function apiDeleteAccount(req, res){
@@ -87,5 +92,5 @@ export function apiSaveRepository(req, res){
     if(duplicate) return res.status(409).json({error: "A repository with that name already exists."});
     const updated = savingRepository(account.accountId, req.params.repositoryId, body.name, body.description || "", body.languages);
     if(!updated) return res.status(404).json({error: "No repository found."});
-    res.status(req.params.repositoryId ? 200 : 201).json(updated);
+    res.status(req.params.repositoryId ? 200 : 201).json(publicAccount(updated));
 }

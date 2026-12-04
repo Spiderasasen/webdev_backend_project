@@ -1,16 +1,29 @@
 import Account from "../models/Account.js";
 import {existsSync, readFileSync, mkdirSync, writeFileSync, renameSync} from "node:fs";
+import {randomBytes, scryptSync} from "node:crypto";
 import {dirname} from "node:path";
 import {fileURLToPath} from "node:url";
 
 //using a JSON file so accounts and projects survive a server restart
 const accountFile = process.env.ACCOUNT_FILE || fileURLToPath(new URL("../data/accounts.json", import.meta.url));
 const accounts = existsSync(accountFile) ? JSON.parse(readFileSync(accountFile, "utf8")) : [];
+const passwordHashPrefix = "scrypt-v1$";
+let migratedPasswords = false;
 let nextAccountId = 1;
 for(const account of accounts){
     if(account.accountId >= nextAccountId) nextAccountId = account.accountId + 1;
+    if(typeof account.accountPassword === "string" && !account.accountPassword.startsWith(passwordHashPrefix)){
+        account.accountPassword = hashPassword(account.accountPassword);
+        migratedPasswords = true;
+    }
     account.accountRepositories = changingRepositories(account.accountRepositories || []);
     account.accountLanguageCounts = countingLanguages(account.accountRepositories);
+}
+
+function hashPassword(password){
+    const salt = randomBytes(16).toString("hex");
+    const hash = scryptSync(password, salt, 64).toString("hex");
+    return `${passwordHashPrefix}${salt}$${hash}`;
 }
 
 function savingAccounts(){
@@ -18,6 +31,8 @@ function savingAccounts(){
     writeFileSync(accountFile + ".tmp", JSON.stringify(accounts, null, 2));
     renameSync(accountFile + ".tmp", accountFile);
 }
+
+if(migratedPasswords) savingAccounts();
 
 //keeping older repositories that were saved as names
 function changingRepositories(repositories){
@@ -58,7 +73,7 @@ function updatingLanguages(account){
 }
 
 export function createAccount(username, password, repositories = [], languages = {}){
-    const account = new Account(nextAccountId, username, password, changingRepositories(repositories), languages);
+    const account = new Account(nextAccountId, username, hashPassword(password), changingRepositories(repositories), languages);
     nextAccountId++;
     if(account.accountRepositories.some(repository => repository.languages.length > 0)) updatingLanguages(account);
     accounts.push(account);
@@ -82,7 +97,7 @@ export function updateAccount(accountId, username, password, repositories, langu
     const account = getOneAccount(accountId);
     if(!account) return undefined;
     if(username !== undefined) account.accountUsername = username;
-    if(password !== undefined) account.accountPassword = password;
+    if(password !== undefined) account.accountPassword = hashPassword(password);
     if(repositories !== undefined) account.accountRepositories = changingRepositories(repositories);
     if(languages !== undefined) account.accountLanguages = languages;
     if(account.accountRepositories.some(repository => repository.languages.length > 0)) updatingLanguages(account);

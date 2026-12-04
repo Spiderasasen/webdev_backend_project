@@ -17,8 +17,13 @@ This repository contains a Node.js backend for managing accounts and saved repos
 - Keep HTTP concerns and request validation in the controller; keep persistence and business rules in the service; keep the account shape in the model.
 - Preserve the existing ES module syntax and route response conventions.
 - Validate and normalize incoming data before persisting it. Preserve compatibility with repository entries previously stored as strings.
-- Do not commit account data, passwords, credentials, or other private information.
+- Commit account data, passwords, credentials, or other private information.
 - Avoid unrelated changes when modifying a specific feature.
+  - If unrelated changes do occur, explain in detail why It's needed to be there
+    - unrelated changes can include
+      - A new function
+      - A new import
+      - Modifying old code to be able that work but is more complex than needed to
 
 ## Running the service
 

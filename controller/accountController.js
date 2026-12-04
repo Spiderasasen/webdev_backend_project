@@ -1,5 +1,6 @@
 import {createAccount, getSections, getAllAccounts, deleteAccount, getOneAccount,
-    updateAccount, findUsername, savingRepository} from "../services/accountServices.js";
+    updateAccount, findUsername, savingRepository, verifyCredentials} from "../services/accountServices.js";
+import {createSession, deleteSession} from "../services/sessionServices.js";
 
 function publicAccount(account){
     const {accountPassword, ...safeAccount} = account;
@@ -25,6 +26,18 @@ function checkingDetails(body, creating){
         return "Languages must contain percentages from 0 to 100.";
     }
     return null;
+}
+
+export function apiLogin(req, res){
+    const body = req.body || {};
+    const account = verifyCredentials(body.accountUsername, body.accountPassword);
+    if(!account) return res.status(401).json({error: "Username or password is incorrect."});
+    res.json({token: createSession(account.accountId), account: publicAccount(account)});
+}
+
+export function apiLogout(req, res){
+    deleteSession(req.authToken);
+    res.sendStatus(204);
 }
 
 export function apiCreateAccount(req, res){
@@ -65,7 +78,8 @@ export function apiUpdateAccount(req, res){
 }
 
 export function apiGetAllAccounts(req, res){
-    res.json(getAllAccounts().map(publicAccount));
+    const account = getAllAccounts().find(item => item.accountId === req.authenticatedAccountId);
+    res.json(account ? [publicAccount(account)] : []);
 }
 
 export function apiDeleteAccount(req, res){

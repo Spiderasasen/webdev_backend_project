@@ -1,6 +1,6 @@
 import Account from "../models/Account.js";
 import {existsSync, readFileSync, mkdirSync, writeFileSync, renameSync} from "node:fs";
-import {randomBytes, scryptSync} from "node:crypto";
+import {randomBytes, scryptSync, timingSafeEqual} from "node:crypto";
 import {dirname} from "node:path";
 import {fileURLToPath} from "node:url";
 
@@ -24,6 +24,17 @@ function hashPassword(password){
     const salt = randomBytes(16).toString("hex");
     const hash = scryptSync(password, salt, 64).toString("hex");
     return `${passwordHashPrefix}${salt}$${hash}`;
+}
+
+export function verifyCredentials(username, password){
+    if(typeof username !== "string" || typeof password !== "string" || password.length > 128) return undefined;
+    const account = findUsername(username);
+    if(!account || typeof account.accountPassword !== "string") return undefined;
+    const match = /^scrypt-v1\$([a-f0-9]{32})\$([a-f0-9]{128})$/.exec(account.accountPassword);
+    if(!match) return undefined;
+    const expected = Buffer.from(match[2], "hex");
+    const actual = scryptSync(password, match[1], expected.length);
+    return timingSafeEqual(actual, expected) ? account : undefined;
 }
 
 function savingAccounts(){

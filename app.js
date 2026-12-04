@@ -2,7 +2,9 @@ import express from "express";
 import cors from "cors";
 import {createAccount, getAllAccounts} from "./services/accountServices.js";
 import {apiCreateAccount, apiDeleteAccount, apiGetAllAccounts, apiGetLanguages,
-    apiGetOneAccount, apiGetRepositories, apiUpdateAccount, apiSaveRepository} from "./controller/accountController.js";
+    apiGetOneAccount, apiGetRepositories, apiUpdateAccount, apiSaveRepository,
+    apiLogin, apiLogout} from "./controller/accountController.js";
+import {requireAccountOwner, requireAuthentication} from "./controller/authMiddleware.js";
 
 //only creating the example account when there is no saved account file
 if(getAllAccounts().length === 0){
@@ -20,14 +22,17 @@ app.use(cors({origin: function(origin, callback){
 app.use(express.json({limit: "100kb"}));
 
 const routes = express.Router();
+routes.post("/login", apiLogin);
+routes.post("/logout", requireAuthentication, apiLogout);
 routes.post("/account", apiCreateAccount);
+routes.use("/account/:accountId", requireAuthentication, requireAccountOwner);
 routes.get("/account/:accountId", apiGetOneAccount);
 routes.put("/account/:accountId", apiUpdateAccount);
 routes.get("/account/:accountId/languages", apiGetLanguages);
 routes.get("/account/:accountId/repositories", apiGetRepositories);
 routes.post("/account/:accountId/repositories", apiSaveRepository);
 routes.put("/account/:accountId/repositories/:repositoryId", apiSaveRepository);
-routes.get("/accounts", apiGetAllAccounts);
+routes.get("/accounts", requireAuthentication, apiGetAllAccounts);
 routes.delete("/account/:accountId", apiDeleteAccount);
 
 //working whether the Chronos proxy removes its prefix or keeps it
